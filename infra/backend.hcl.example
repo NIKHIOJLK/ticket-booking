@@ -1,3 +1,0 @@
-# Copy to backend.hcl (git-ignored). Use the bucket name printed by ./bootstrap.
-bucket = "ticket-booking-tfstate-123456789012"
-region = "ap-south-1"
