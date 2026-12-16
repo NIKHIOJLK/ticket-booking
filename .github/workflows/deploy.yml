@@ -1,0 +1,128 @@
+name: Deploy to AWS
+
+# Runs after CI passes on main (or by hand from the Actions tab). It stays switched
+# off until the repository variable AWS_DEPLOY_ROLE_ARN exists (see docs/aws-deployment.md).
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write # short-lived AWS credentials through OIDC
+  contents: read
+
+concurrency:
+  group: deploy-aws
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      vars.AWS_DEPLOY_ROLE_ARN != '' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+      APP_TAG: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.APP_TAG }}
+
+      - name: Check out Conveyor (the job queue this app uses)
+        uses: actions/checkout@v4
+        with:
+          repository: NIKHIOJLK/conveyor
+          path: conveyor
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Read deployment settings (written by Terraform)
+        id: cfg
+        run: |
+          cfg=$(aws ssm get-parameter --name /ticket-booking-deploy/config --query Parameter.Value --output text)
+          for key in api_repo conveyor_repo web_bucket artifact_bucket distribution_id instance_id app_url; do
+            echo "$key=$(jq -r ".$key" <<<"$cfg")" >> "$GITHUB_OUTPUT"
+          done
+          echo "conveyor_tag=$(git -C conveyor rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push images (skipped when the tag already exists)
+        env:
+          API_REPO: ${{ steps.cfg.outputs.api_repo }}
+          CONVEYOR_REPO: ${{ steps.cfg.outputs.conveyor_repo }}
+          CONVEYOR_TAG: ${{ steps.cfg.outputs.conveyor_tag }}
+        run: |
+          build_and_push() { # <repository-url> <tag> <build-context>
+            local repo=$1 tag=$2 context=$3
+            if aws ecr describe-images --repository-name "${repo#*/}" --image-ids imageTag="$tag" >/dev/null 2>&1; then
+              echo "$repo:$tag is already in ECR"
+            else
+              docker build -t "$repo:$tag" "$context"
+              docker push "$repo:$tag"
+            fi
+          }
+          build_and_push "$API_REPO" "$APP_TAG" backend
+          build_and_push "$CONVEYOR_REPO" "$CONVEYOR_TAG" conveyor
+
+      - name: Deploy on the server (SSM Run Command, health check, auto-rollback)
+        env:
+          INSTANCE: ${{ steps.cfg.outputs.instance_id }}
+          BUCKET: ${{ steps.cfg.outputs.artifact_bucket }}
+          CONVEYOR_TAG: ${{ steps.cfg.outputs.conveyor_tag }}
+        run: |
+          aws s3 sync deploy "s3://$BUCKET/deploy" --delete
+          params=$(jq -nc --arg region "$AWS_REGION" --arg bucket "$BUCKET" --arg app "$APP_TAG" --arg conv "$CONVEYOR_TAG" \
+            '{commands: [
+              "set -euo pipefail",
+              "aws s3 sync --region \($region) s3://\($bucket)/deploy /opt/ticket-booking",
+              "bash /opt/ticket-booking/deploy.sh \($app) \($conv)"
+            ]}')
+          id=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name AWS-RunShellScript \
+            --comment "deploy ${APP_TAG:0:12}" --timeout-seconds 900 --parameters "$params" \
+            --query Command.CommandId --output text)
+          status=Pending
+          for _ in $(seq 1 90); do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Success|Failed|Cancelled|TimedOut) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" --query StandardOutputContent --output text || true
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" --query StandardErrorContent --output text || true
+          echo "deploy status: $status"
+          [ "$status" = Success ]
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build the frontend and upload it to S3
+        working-directory: frontend
+        env:
+          BUCKET: ${{ steps.cfg.outputs.web_bucket }}
+        run: |
+          npm ci
+          npm run build
+          # Hashed files never change: cache them for a year. index.html must always be fresh.
+          aws s3 sync dist/assets "s3://$BUCKET/assets" --cache-control "public,max-age=31536000,immutable"
+          aws s3 sync dist "s3://$BUCKET" --exclude "assets/*" --cache-control "no-cache" --delete
+
+      - name: Refresh CloudFront
+        run: aws cloudfront create-invalidation --distribution-id "${{ steps.cfg.outputs.distribution_id }}" --paths "/" "/index.html"
+
+      - name: Smoke test the live site
+        env:
+          APP_URL: ${{ steps.cfg.outputs.app_url }}
+        run: |
+          curl -fsS --retry 6 --retry-delay 10 --retry-all-errors -o /dev/null "$APP_URL/api/events"
+          curl -fsS -o /dev/null "$APP_URL/"
+          echo "Live: $APP_URL" >> "$GITHUB_STEP_SUMMARY"

@@ -6,6 +6,8 @@ A ticket booking app for events (movies, shows, talks). You pick seats on a live
 
 [![CI](https://github.com/NIKHIOJLK/ticket-booking/actions/workflows/ci.yml/badge.svg)](https://github.com/NIKHIOJLK/ticket-booking/actions/workflows/ci.yml)
 
+**Runs on AWS:** CloudFront (HTTPS, CDN) in front of S3 for the React app and an EC2 instance running the API and Conveyor in Docker, with PostgreSQL on RDS. All of it is defined in **Terraform**, and every green push to `main` is deployed by **GitHub Actions**: OIDC credentials, images pushed to ECR, and a rollout through SSM with an automatic rollback. Settings and secrets live in SSM Parameter Store, and CloudWatch alarms and a budget alert send email. See [docs/aws-deployment.md](docs/aws-deployment.md).
+
 ## Features
 
 | | |
@@ -174,6 +176,10 @@ backend/src/main/java/com/nikhil/ticketbooking/
 backend/src/main/resources/db/migration/   Flyway SQL migrations
 frontend/src/pages/                         React pages
 scripts/                                    Windows setup and start scripts
+backend/Dockerfile                          API image (multi-stage, JRE only, non-root)
+deploy/                                     production docker-compose.yml and deploy.sh (health check + rollback)
+infra/                                      Terraform: VPC, EC2, RDS, S3, CloudFront, ECR, IAM, alarms
+.github/workflows/                          ci.yml (tests, Terraform checks) and deploy.yml (to AWS)
 ```
 
 ## License
