@@ -2,13 +2,15 @@
 # Multi-stage build: compile with the full JDK, ship only a JRE and the jar.
 # Tests are not run here; CI runs them before any image is built.
 
-FROM eclipse-temurin:21-jdk AS build
+# The official Maven image already contains Maven, so the build doesn't depend on
+# the wrapper downloading it. Dependencies get their own layer, so editing code
+# doesn't re-download them.
+FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /src
-COPY .mvn .mvn
-COPY mvnw pom.xml ./
-RUN chmod +x mvnw && ./mvnw -B -ntp -q dependency:resolve
+COPY pom.xml ./
+RUN mvn -B -ntp -q dependency:go-offline
 COPY src src
-RUN ./mvnw -B -ntp -q package -DskipTests && cp target/ticket-booking-*.jar /src/app.jar
+RUN mvn -B -ntp -q package -DskipTests && cp target/ticket-booking-*.jar /src/app.jar
 
 FROM eclipse-temurin:21-jre
 RUN groupadd --system app && useradd --system --gid app --home /app app \
