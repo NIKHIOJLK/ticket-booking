@@ -175,3 +175,7 @@ backend/src/main/resources/db/migration/   Flyway SQL migrations
 frontend/src/pages/                         React pages
 scripts/                                    Windows setup and start scripts
 ```
+
+## License
+
+MIT
