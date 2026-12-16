@@ -63,9 +63,9 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = [for r in aws_ecr_repository.repo : r.arn]
       },
       {
-        Sid      = "UploadSiteAndDeployFiles"
-        Effect   = "Allow"
-        Action   = ["s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+        Sid    = "UploadSiteAndDeployFiles"
+        Effect = "Allow"
+        Action = ["s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
         Resource = [
           aws_s3_bucket.frontend.arn, "${aws_s3_bucket.frontend.arn}/*",
           aws_s3_bucket.artifacts.arn, "${aws_s3_bucket.artifacts.arn}/*",
