@@ -4,6 +4,8 @@ A ticket booking app for events (movies, shows, talks). You pick seats on a live
 
 **Stack:** Spring Boot 4 (Java 21) · PostgreSQL · React 19 + Vite · [Conveyor](https://github.com/NIKHIOJLK/conveyor) (my PostgreSQL job queue) for everything that happens in the background.
 
+A serverless version of this app, rebuilt on AWS Lambda, DynamoDB and CloudFront to run in the AWS free tier, is in [serverless-ticket](https://github.com/NIKHIOJLK/serverless-ticket).
+
 [![CI](https://github.com/NIKHIOJLK/ticket-booking/actions/workflows/ci.yml/badge.svg)](https://github.com/NIKHIOJLK/ticket-booking/actions/workflows/ci.yml)
 
 ## Features
